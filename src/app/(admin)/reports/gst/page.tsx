@@ -41,7 +41,7 @@ const GstReportPage = () => {
         fromDate: fromDate,
         toDate: toDate,
         partyType: partyType,
-        type: 'all', // Show all invoices to match live counts
+        type: 'INVOICE,BOTH', // Exclude non-GST Without Process (WOP) challans from GST report
         sortBy: sorting.sortBy,
         sortOrder: sorting.sortOrder
       })); 
@@ -57,7 +57,7 @@ const GstReportPage = () => {
   const handleFetchAllForExport = async () => {
     if (!activeCompany?.id) return { headers: [], data: [] };
     
-    let url = `/invoices?page=1&limit=10000&company_id=${activeCompany.id}&type=all`;
+    let url = `/invoices?page=1&limit=10000&company_id=${activeCompany.id}&type=INVOICE,BOTH`;
     if (search) url += `&search=${encodeURIComponent(search)}`;
     if (statusFilter && statusFilter !== 'all') url += `&status=${statusFilter}`;
     if (fromDate) url += `&fromDate=${fromDate}`;
@@ -73,10 +73,12 @@ const GstReportPage = () => {
     let totalIgst = 0;
 
     const data = allInvoices.map((inv: any, idx: number) => {
-      const taxable = parseFloat(inv.total || '0');
-      const cgst = parseFloat(inv.gst1 || '0');
-      const sgst = parseFloat(inv.gst2 || '0');
-      const igst = parseFloat(inv.igst || '0');
+      const taxable = inv.subTotal !== undefined && inv.subTotal !== null
+        ? Number(inv.subTotal) || 0
+        : (parseFloat(String(inv.total || '0').replace(/[^\d.]/g, '')) || 0);
+      const cgst = parseFloat(String(inv.gst1 || '0').replace(/[^\d.]/g, '')) || 0;
+      const sgst = parseFloat(String(inv.gst2 || '0').replace(/[^\d.]/g, '')) || 0;
+      const igst = parseFloat(String(inv.igst || '0').replace(/[^\d.]/g, '')) || 0;
       
       totalAmount += taxable;
       totalCgst += cgst;
@@ -89,7 +91,7 @@ const GstReportPage = () => {
         inv.customer_name || 'N/A',
         inv.gstin || '-',
         inv.dc_no || '-',
-        inv.invoice_no?.toString() || 'N/A',
+        inv.invoice_no?.toString() || inv.invoiceNumber || 'N/A',
         taxable.toLocaleString(),
         cgst.toLocaleString(),
         sgst.toLocaleString(),
@@ -163,7 +165,7 @@ const GstReportPage = () => {
         <div><Breadcrumb items={[{ label: 'Reports', active: false }, { label: 'GST Report', active: true }]} /><h2 className="fw-900 mt-2">GST Report</h2><p className="text-muted small mb-0">Tax liability analysis and CGST/SGST/IGST breakdown statements.</p></div>
         <div className="d-flex flex-wrap align-items-center gap-2">
           <ReportActions setFromDate={setFromDate} setToDate={setToDate} title="GST Analysis Report" orientation="landscape" onFetchAll={handleFetchAllForExport} />
-          <button className="btn btn-white shadow-sm border border-light px-3 d-flex align-items-center gap-2" style={{ height: '36px', borderRadius: '18px' }} onClick={() => { (dispatch as any)(fetchInvoices({ company_id: activeCompany?.id })); (dispatch as any)(fetchCustomers({ company_id: activeCompany?.id })); }}>
+          <button className="btn btn-white shadow-sm border border-light px-3 d-flex align-items-center gap-2" style={{ height: '36px', borderRadius: '18px' }} onClick={() => { (dispatch as any)(fetchInvoices({ company_id: activeCompany?.id, page: pagination.currentPage, limit: pagination.itemsPerPage, search, status: statusFilter, fromDate, toDate, partyType, type: 'INVOICE,BOTH', sortBy: sorting.sortBy, sortOrder: sorting.sortOrder })); (dispatch as any)(fetchCustomers({ company_id: activeCompany?.id })); }}>
             <i className="bi bi-arrow-repeat text-primary fw-bold"></i>
             <span className="small fw-800 text-muted">Refresh</span>
           </button>

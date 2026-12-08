@@ -183,7 +183,7 @@ export default function InvoiceHistoryPage() {
                 const response = await api.get(`/invoices?${params.toString()}`);
                 return (response.data.items || []).map((raw: any) => {
                   const inv = mapInvoice(raw);
-                  const qty = inv.items.reduce((acc, it) => acc + (it.quantity || 0) + (it.wopQty || 0), 0);
+                  const qty = inv.items.reduce((acc, it) => acc + (it.quantity || 0), 0);
                   const sac = (inv.items[0] as any)?.hsnCode || '';
                   const taxableAmount = inv.subTotal || 0;
                   const cgst = parseFloat(String(inv.gst1 || '0').replace(/[^\d.]/g, '')) || 0;

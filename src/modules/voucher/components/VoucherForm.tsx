@@ -93,84 +93,18 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
       setIsSettling(true);
       const invoiceIds = invoicesToSettle.map(inv => String(inv.id));
 
-      // 1. Calculate settlement totals and build voucher items
-      const totalAmount = invoicesToSettle.reduce((sum, inv) => {
-        const sel = formData.selectedInvoices.find(s => String(s.id) === String(inv.id));
-        return sum + Number(sel?.amount ?? inv.grandTotal ?? inv.amount ?? 0);
-      }, 0);
-
-      const voucherItems = invoicesToSettle.map(i => {
-        const sel = formData.selectedInvoices.find(s => String(s.id) === String(i.id));
-        return {
-          id: i.id,
-          invoiceNo: i.invoiceNumber || i.invoiceNo || sel?.invoiceNo || i.id,
-          amount: Number(sel?.amount ?? i.grandTotal ?? i.amount ?? 0),
-          adjustmentType: sel?.adjustmentType || 'None',
-          adjustment_type: sel?.adjustmentType || 'None',
-          adjustmentValue: Number(sel?.adjustmentValue || 0),
-          adjustment_value: Number(sel?.adjustmentValue || 0),
-          date: formData.date || new Date().toISOString().split('T')[0]
-        };
-      });
-
-      const resolvedPartyId = formData.partyId || (invoicesToSettle[0] as any)?.customerId || (invoicesToSettle[0] as any)?.customer_id || (invoicesToSettle[0] as any)?.vendorId || (invoicesToSettle[0] as any)?.vendor_id;
-      const resolvedPartyName = formData.partyName || (invoicesToSettle[0] as any)?.customerName || (invoicesToSettle[0] as any)?.partyName || '';
-      const resolvedPartyType = formData.partyType || 'customer';
-      const voucherType = formData.type || (resolvedPartyType === 'vendor' ? 'payment' : 'receipt');
-
-      let inwardId: string | null = null;
-      let inwardNo: string | null = null;
-      for (const sel of invoicesToSettle) {
-        const inv = allInvoices.find(i => String(i.id) === String(sel.id)) || sel;
-        const iid = (inv as any)?.inwardId || (inv as any)?.inward_id;
-        const ino = (inv as any)?.inwardNo || (inv as any)?.inward_no;
-        if (iid) { inwardId = String(iid); inwardNo = ino ? String(ino) : null; break; }
-      }
-
-      const descriptionText = `Settlement for ${resolvedPartyType}: ${invoicesToSettle.map(i => {
-        const sel = formData.selectedInvoices.find(s => String(s.id) === String(i.id));
-        const amt = Number(sel?.amount ?? i.grandTotal ?? i.amount ?? 0);
-        return `${i.invoiceNumber || i.invoiceNo || sel?.invoiceNo || i.id} (₹${amt})`;
-      }).join(', ')}`;
-
-      // 2. Create and post the voucher record
-      const voucherPayload: any = {
-        voucherNo: '',
-        date: formData.date || new Date().toISOString().split('T')[0],
-        type: voucherType,
-        partyId: resolvedPartyId,
-        partyName: resolvedPartyName,
-        partyType: resolvedPartyType,
-        amount: totalAmount,
-        tdsAmount: 0,
-        tds_amount: 0,
-        othersAmount: 0,
-        others_amount: 0,
-        paymentMode: formData.paymentMode || 'cash',
-        chequeNo: (formData.paymentMode === 'cash' || !formData.paymentMode) ? '' : (formData.chequeNo || ''),
-        description: descriptionText,
-        referenceNo: invoicesToSettle.map(i => i.invoiceNumber || i.invoiceNo || i.id).join(', '),
-        status: 'posted',
-        company_id: user?.company_id || activeCompany?.id || '',
-        inward_id: inwardId,
-        inward_no: inwardNo,
-        items: voucherItems
-      };
-
-      await (dispatch as any)(createVoucher(voucherPayload)).unwrap();
-
-      // 3. Close the settled invoices in database
+      // Close the settled invoices in database without creating a voucher or ledger entry
       await Promise.all(
         invoiceIds.map(id => api.patch(`/invoices/${id}/toggle-status`, { status: 'CLOSED' }))
       );
       
-      // 4. Remove settled invoices from selectedInvoices
+      // Remove settled invoices from selectedInvoices
       setFormData(prev => ({
         ...prev,
         selectedInvoices: prev.selectedInvoices.filter(i => !invoiceIds.includes(String(i.id)))
       }));
 
-      // 5. Refresh Redux state for both invoices and vouchers
+      // Refresh Redux state for invoices so settled entries are removed from pending lists
       if (activeCompany?.id) {
         (dispatch as any)(fetchInvoices({ 
           company_id: activeCompany.id, 
@@ -178,7 +112,6 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
           ...(formData.partyType === 'customer' && formData.partyId ? { customerId: formData.partyId } : {}),
           ...(formData.partyType === 'vendor' ? { partyType: 'vendor' } : {})
         }));
-        (dispatch as any)(fetchVouchers({ company_id: activeCompany.id, limit: 1000 }));
       }
 
       const invoiceNumbers = invoicesToSettle
@@ -188,15 +121,15 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
       setModal({
         isOpen: true,
         type: 'success',
-        title: invoicesToSettle.length > 1 ? 'Invoices Settled & Voucher Created' : 'Invoice Settled & Voucher Created',
-        message: `Voucher recorded and invoice(s) #${invoiceNumbers} successfully marked as SETTLED.`
+        title: invoicesToSettle.length > 1 ? 'Invoices Settled' : 'Invoice Settled',
+        message: `Invoice(s) #${invoiceNumbers} successfully marked as SETTLED (removed from Pending Payments without creating a voucher or ledger entry).`
       });
     } catch (err: any) {
       setModal({
         isOpen: true,
         type: 'error',
         title: 'Settlement Failed',
-        message: err.response?.data?.error || err.message || 'Failed to settle invoices and create voucher.'
+        message: err.response?.data?.error || err.message || 'Failed to settle invoices.'
       });
     } finally {
       setIsSettling(false);
@@ -1494,7 +1427,7 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
                       </div>
                       <div className="modal-body p-4">
                         <p className="text-muted small mb-3">
-                          You are about to mark {isMultiple ? `these ${settleInvoices.length} invoices` : 'this invoice'} as settled. Once confirmed, a voucher will be created and {isMultiple ? 'they' : 'it'} will be <strong>removed from Pending Payments</strong>.
+                          You are about to mark {isMultiple ? `these ${settleInvoices.length} invoices` : 'this invoice'} as settled. Once confirmed, {isMultiple ? 'they' : 'it'} will be marked as closed without creating a voucher or ledger entry and will be <strong>removed from Pending Payments</strong>.
                         </p>
 
                         <div className="bg-light p-3 rounded-3 border mb-3">
@@ -1574,7 +1507,7 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
 
                         <div className="alert alert-secondary py-2 px-3 small text-muted mb-3">
                           <i className="bi bi-info-circle-fill text-primary me-2"></i>
-                          A voucher will be created and {isMultiple ? 'these invoices' : 'this invoice'} will be marked as <strong>CLOSED</strong> in the database and removed from Pending Payments.
+                          {isMultiple ? 'These invoices' : 'This invoice'} will be marked as <strong>CLOSED</strong> in the database and removed from Pending Payments without creating any voucher or ledger entry.
                         </div>
 
                         <div className="form-check p-3 bg-light rounded-3 border">
