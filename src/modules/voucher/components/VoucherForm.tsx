@@ -615,7 +615,9 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
               ? data.items.find((v: any) => 
                   String(v.party_id || v.partyId).trim() === String(voucherPayload.partyId).trim() && 
                   String(v.party_type || v.partyType).trim().toLowerCase() === String(voucherPayload.partyType).trim().toLowerCase() &&
-                  String(v.type).trim().toLowerCase() === String(voucherPayload.type).trim().toLowerCase()
+                  String(v.type).trim().toLowerCase() === String(voucherPayload.type).trim().toLowerCase() &&
+                  // Only consolidate into vouchers from same date to avoid cross-date merges
+                  String(v.date || '').slice(0, 10) === String(voucherPayload.date || '').slice(0, 10)
                 ) 
               : null;
             
