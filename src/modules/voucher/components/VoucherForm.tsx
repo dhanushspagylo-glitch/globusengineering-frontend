@@ -596,206 +596,25 @@ const VoucherForm: React.FC<VoucherFormProps> = ({ initialData, mode }) => {
           };
         });
 
-        if (inwardId) {
-          try {
-            const activeToken = authToken || localStorage.getItem('token');
-            const res = await fetch(`/api/vouchers?inward_id=${inwardId}`, {
-              headers: { 'Authorization': `Bearer ${activeToken?.replace(/^"|"$/g, '')}` }
-            });
-            const data = await res.json();
-            
-            // Find the correct voucher for this specific party and type
-            console.log('[VoucherForm] Existing vouchers for inward:', data.items?.map((v: any) => ({
-              id: v.id, voucherNo: v.voucherNo || v.voucher_no,
-              partyId: v.party_id || v.partyId, partyType: v.party_type || v.partyType, type: v.type
-            })));
-            console.log('[VoucherForm] Matching against:', { partyId: voucherPayload.partyId, partyType: voucherPayload.partyType, type: voucherPayload.type });
+        // Always create a separate voucher per payment submission (never merge into existing vouchers)
+        await (dispatch as any)(createVoucher({
+          ...voucherPayload,
+          tdsAmount: Number(voucherPayload.tdsAmount) || 0,
+          tds_amount: Number(voucherPayload.tds_amount) || 0,
+          ...(inwardId ? { inward_id: inwardId, inward_no: inwardNo } : {}),
+          items: currentPaymentItems
+        } as any)).unwrap();
 
-            const existingVoucher = data.items && data.items.length > 0 
-              ? data.items.find((v: any) => 
-                  String(v.party_id || v.partyId).trim() === String(voucherPayload.partyId).trim() && 
-                  String(v.party_type || v.partyType).trim().toLowerCase() === String(voucherPayload.partyType).trim().toLowerCase() &&
-                  String(v.type).trim().toLowerCase() === String(voucherPayload.type).trim().toLowerCase() &&
-                  // Only consolidate into vouchers from same date to avoid cross-date merges
-                  String(v.date || '').slice(0, 10) === String(voucherPayload.date || '').slice(0, 10)
-                ) 
-              : null;
-            
-            if (existingVoucher) {
-              // Append to existing, preventing duplicates
-              const existingItems = existingVoucher.items || [];
-              const uniqueNewItems = currentPaymentItems.filter(newItem => 
-                !existingItems.some((existingItem: any) => String(existingItem.invoiceNo) === String(newItem.invoiceNo))
-              );
-
-              if (uniqueNewItems.length === 0) {
-                 setIsSubmitting(false);
-                 router.push('/vouchers');
-                 return;
-              }
-
-              const uniqueInvoiceAmount = uniqueNewItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-              const uniqueAdjustmentAmount = uniqueNewItems.reduce((sum, item) => sum + (Number(item.adjustmentValue) || 0), 0) + commonTdsVal;
-              const uniqueNetPayable = uniqueInvoiceAmount - uniqueAdjustmentAmount;
-              const uniqueTDS = uniqueNewItems.reduce((s, it) => s + (it.adjustmentType === 'TDS' ? Number(it.adjustmentValue || 0) : 0), 0) + commonTdsVal;
-              const uniqueOthers = uniqueNewItems.reduce((s, it) => s + (it.adjustmentType === 'Others' ? Number(it.adjustmentValue || 0) : 0), 0);
-
-              const updatedPayload = {
-                ...existingVoucher,
-                party_id: existingVoucher.party_id || existingVoucher.partyId || voucherPayload.partyId,
-                party_name: existingVoucher.party_name || existingVoucher.partyName || voucherPayload.partyName,
-                party_type: existingVoucher.party_type || existingVoucher.partyType || voucherPayload.partyType,
-                type: existingVoucher.type || voucherPayload.type,
-                amount: Number(existingVoucher.amount || 0) + uniqueNetPayable,
-                tdsAmount: Number(existingVoucher.tds_amount || existingVoucher.tdsAmount || 0) + uniqueTDS,
-                tds_amount: Number(existingVoucher.tds_amount || existingVoucher.tdsAmount || 0) + uniqueTDS,
-                othersAmount: Number(existingVoucher.others_amount || existingVoucher.othersAmount || 0) + uniqueOthers,
-                others_amount: Number(existingVoucher.others_amount || existingVoucher.othersAmount || 0) + uniqueOthers,
-                description: `${existingVoucher.description_ || existingVoucher.description || ''}\nPayment for ${voucherPayload.partyType}: ${uniqueNewItems.map(i => `${i.invoiceNo} (₹${i.amount})`).join(', ')} (Adjust: ₹${uniqueAdjustmentAmount})`,
-                reference_no: `${existingVoucher.reference_no || existingVoucher.referenceNo || ''}, ${uniqueNewItems.map(i => `${i.invoiceNo} (${i.amount}|${i.adjustmentType}:${i.adjustmentValue})`).join(', ')}`,
-                inward_id: inwardId,
-                inward_no: inwardNo,
-                items: [...existingItems, ...uniqueNewItems]
-              };
-              
-              const activeTokenClean = activeToken?.replace(/^"|"$/g, '');
-              const updateRes = await fetch(`/api/vouchers/${existingVoucher.id}`, {
-                method: 'PUT',
-                headers: { 
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${activeTokenClean}` 
-                },
-                body: JSON.stringify(updatedPayload)
-              });
-
-              if (!updateRes.ok) {
-                const errData = await updateRes.json();
-                throw new Error(errData.error || 'Failed to update existing voucher');
-              }
-
-              // IMPORTANT: Refresh Redux state after consolidation so TDS cards and lists update
-              if (activeCompany?.id) {
-                (dispatch as any)(fetchInvoices({ company_id: activeCompany.id, limit: 1000 }));
-                (dispatch as any)(fetchVouchers({ company_id: activeCompany.id, limit: 1000 }));
-              }
-              router.push('/vouchers'); // Navigate away to show updated list
-            } else {
-              // Create new with inwardId (either no existing voucher, or it belongs to a different party/type)
-              await (dispatch as any)(createVoucher({ 
-                ...voucherPayload, 
-                inward_id: inwardId, 
-                inward_no: inwardNo,
-                items: currentPaymentItems
-              } as any)).unwrap();
-              
-              // Refresh state after new creation too
-              if (activeCompany?.id) {
-                (dispatch as any)(fetchInvoices({ company_id: activeCompany.id, limit: 1000 }));
-                (dispatch as any)(fetchVouchers({ company_id: activeCompany.id, limit: 1000 }));
-              }
-            }
-          } catch (vchErr) {
-             console.error("Consolidated Voucher failed", vchErr);
-             await (dispatch as any)(createVoucher({ 
-               ...voucherPayload, 
-               items: currentPaymentItems 
-             } as any)).unwrap();
-          }
-        } else {
-          // No inwardId on the invoice — fallback: search for existing voucher by partyId + type + date
-          // to still attempt consolidation (e.g. 3rd invoice paid separately without inward link)
-          try {
-            const activeToken = authToken || localStorage.getItem('token');
-            const fallbackRes = await fetch(
-              `/api/vouchers?company_id=${voucherPayload.company_id}&partyId=${voucherPayload.partyId}&limit=50`,
-              { headers: { 'Authorization': `Bearer ${activeToken?.replace(/^\"|\"$/g, '')}` } }
-            );
-            const fallbackData = await fallbackRes.json();
-            console.log('[VoucherForm] Fallback voucher search (no inwardId):', fallbackData.items?.length, 'vouchers for party');
-
-            const fallbackVoucher = fallbackData.items && fallbackData.items.length > 0
-              ? fallbackData.items.find((v: any) =>
-                  String(v.party_id || v.partyId).trim() === String(voucherPayload.partyId).trim() &&
-                  String(v.party_type || v.partyType).trim().toLowerCase() === String(voucherPayload.partyType).trim().toLowerCase() &&
-                  String(v.type).trim().toLowerCase() === String(voucherPayload.type).trim().toLowerCase() &&
-                  // Only consolidate into vouchers from same date to avoid cross-date merges
-                  String(v.date || '').slice(0, 10) === String(voucherPayload.date || '').slice(0, 10)
-                )
-              : null;
-
-            if (fallbackVoucher) {
-              console.log('[VoucherForm] Fallback: appending to existing voucher', fallbackVoucher.voucher_no || fallbackVoucher.id);
-              const activeTokenClean = activeToken?.replace(/^\"|\"$/g, '');
-              const existingItems = fallbackVoucher.items || [];
-              const uniqueNewItems = currentPaymentItems.filter(newItem => 
-                !existingItems.some((existingItem: any) => String(existingItem.invoiceNo) === String(newItem.invoiceNo))
-              );
-
-              if (uniqueNewItems.length === 0) {
-                 setIsSubmitting(false);
-                 router.push('/vouchers');
-                 return;
-              }
-
-              const uniqueInvoiceAmount = uniqueNewItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-              const uniqueAdjustmentAmount = uniqueNewItems.reduce((sum, item) => sum + (Number(item.adjustmentValue) || 0), 0);
-              const uniqueNetPayable = uniqueInvoiceAmount - uniqueAdjustmentAmount;
-              const uniqueTDS = uniqueNewItems.reduce((s, it) => s + (it.adjustmentType === 'TDS' ? Number(it.adjustmentValue || 0) : 0), 0);
-              const uniqueOthers = uniqueNewItems.reduce((s, it) => s + (it.adjustmentType === 'Others' ? Number(it.adjustmentValue || 0) : 0), 0);
-
-              const updatedPayload = {
-                ...fallbackVoucher,
-                party_id: fallbackVoucher.party_id || voucherPayload.partyId,
-                party_name: fallbackVoucher.party_name || voucherPayload.partyName,
-                party_type: fallbackVoucher.party_type || voucherPayload.partyType,
-                type: fallbackVoucher.type || voucherPayload.type,
-                amount: Number(fallbackVoucher.amount || 0) + uniqueNetPayable - commonTdsAmount,
-                tds_amount: Number(fallbackVoucher.tds_amount || 0) + uniqueTDS + commonTdsAmount,
-                tdsAmount: Number(fallbackVoucher.tds_amount || 0) + uniqueTDS + commonTdsAmount,
-                others_amount: Number(fallbackVoucher.others_amount || 0) + uniqueOthers,
-                othersAmount: Number(fallbackVoucher.others_amount || 0) + uniqueOthers,
-                description: `${fallbackVoucher.description_ || fallbackVoucher.description || ''}\nPayment for ${voucherPayload.partyType}: ${uniqueNewItems.map(i => `${i.invoiceNo} (₹${i.amount})`).join(', ')} (Adjust: ₹${uniqueAdjustmentAmount})`,
-                reference_no: `${fallbackVoucher.reference_no || ''}, ${uniqueNewItems.map(i => `${i.invoiceNo} (${i.amount}|${i.adjustmentType}:${i.adjustmentValue})`).join(', ')}`,
-                items: [...existingItems, ...uniqueNewItems]
-              };
-              await fetch(`/api/vouchers/${fallbackVoucher.id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${activeTokenClean}` },
-                body: JSON.stringify(updatedPayload)
-              });
-              if (activeCompany?.id) {
-                (dispatch as any)(fetchInvoices({ company_id: activeCompany.id, limit: 1000 }));
-                (dispatch as any)(fetchVouchers({ company_id: activeCompany.id, limit: 1000 }));
-              }
-            } else {
-              // Truly no matching existing voucher — create new
-              await (dispatch as any)(createVoucher({ 
-                ...voucherPayload,
-                tdsAmount: Number(voucherPayload.tdsAmount) || 0,
-                tds_amount: Number(voucherPayload.tds_amount) || 0,
-                items: currentPaymentItems 
-              } as any)).unwrap();
-              if (activeCompany?.id) {
-                (dispatch as any)(fetchInvoices({ company_id: activeCompany.id, limit: 1000 }));
-                (dispatch as any)(fetchVouchers({ company_id: activeCompany.id, limit: 1000 }));
-              }
-            }
-          } catch (fallbackErr) {
-            console.error('[VoucherForm] Fallback consolidation failed, creating new:', fallbackErr);
-            await (dispatch as any)(createVoucher({ 
-              ...voucherPayload,
-              tdsAmount: Number(voucherPayload.tdsAmount) || 0,
-              tds_amount: Number(voucherPayload.tds_amount) || 0,
-              items: currentPaymentItems 
-            } as any)).unwrap();
-          }
+        if (activeCompany?.id) {
+          (dispatch as any)(fetchInvoices({ company_id: activeCompany.id, limit: 1000 }));
+          (dispatch as any)(fetchVouchers({ company_id: activeCompany.id, limit: 1000 }));
         }
 
         setModal({
           isOpen: true,
           type: 'success',
           title: 'Success!',
-          message: "Voucher recorded successfully. Consolidated records updated."
+          message: 'Voucher recorded successfully.'
         });
       } else {
         await (dispatch as any)(updateVoucher({ 
