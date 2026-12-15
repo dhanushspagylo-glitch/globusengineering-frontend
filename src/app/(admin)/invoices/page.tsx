@@ -165,10 +165,21 @@ export default function InvoiceHistoryPage() {
           </div>
           <div className="d-flex align-items-center gap-3">
             <ExportExcel 
-              data={filteredInvoices} 
+              data={filteredInvoices.filter((inv: any) => {
+                const currentTab = searchParams.get('tab');
+                if (currentTab === 'WOP_LIST') return true;
+                const bt = String(inv.billType || inv.bill_type || inv.type || '').toLowerCase().trim();
+                return bt !== 'without process' && bt !== 'without_process' && bt !== 'wop';
+              })} 
               fetchData={async () => {
                 const api = (await import('@/lib/axios')).default;
                 const { mapInvoice } = await import('@/redux/features/invoiceSlice');
+                const currentTab = searchParams.get('tab');
+                const exportType =
+                  currentTab === 'INVOICELIST' ? 'WP' :
+                  currentTab === 'BOTH_LIST' ? 'BOTH' :
+                  currentTab === 'WOP_LIST' ? 'WOP' :
+                  'WP,BOTH';
                 const params = new URLSearchParams({
                   company_id: activeCompany?.id || '',
                   limit: '100000',
@@ -178,10 +189,17 @@ export default function InvoiceHistoryPage() {
                   toDate: filters.toDate || '',
                   partyType: 'customer',
                   process: filters.process || 'all',
+                  type: exportType,
                   ...(filters.customerId && filters.customerId !== 'all' ? { customer_id: filters.customerId } : {})
                 });
                 const response = await api.get(`/invoices?${params.toString()}`);
-                return (response.data.items || []).map((raw: any) => {
+                return (response.data.items || [])
+                  .filter((raw: any) => {
+                    if (currentTab === 'WOP_LIST') return true;
+                    const bt = String(raw.bill_type || raw.billType || raw.type || '').toLowerCase().trim();
+                    return bt !== 'without_process' && bt !== 'without process' && bt !== 'wop';
+                  })
+                  .map((raw: any) => {
                   const inv = mapInvoice(raw);
                   const qty = inv.items.reduce((acc, it) => acc + (it.quantity || 0), 0);
                   const sac = (inv.items[0] as any)?.hsnCode || '';

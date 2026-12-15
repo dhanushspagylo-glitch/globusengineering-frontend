@@ -234,7 +234,8 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ initialData, isOpen, mode =
       return;
     }
 
-    if (!formData.invoiceNo) {
+    const cleanInvoiceNo = formData.invoiceNo.trim();
+    if (!cleanInvoiceNo) {
       setStatusModal({
         isOpen: true,
         type: 'error',
@@ -272,7 +273,7 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ initialData, isOpen, mode =
       companyName: formData.companyName,
       gstTin: formData.gstTin || undefined,
       dcNo: formData.dcNo || undefined,
-      invoiceNo: formData.invoiceNo,
+      invoiceNo: cleanInvoiceNo,
       sac: formData.sac || undefined,
       qty: qtyNum,
       amount: amountNum,
@@ -298,7 +299,14 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ initialData, isOpen, mode =
       }
       onClose();
     } catch (err: any) {
-      setErrorMsg(err || 'Failed to save purchase bill entry');
+      const msg = typeof err === 'string' ? err : err?.message || 'Failed to save purchase bill entry';
+      setErrorMsg(msg);
+      setStatusModal({
+        isOpen: true,
+        type: 'error',
+        title: msg.toLowerCase().includes('already exists') ? 'Duplicate Invoice Number' : 'Unable to Save Bill',
+        message: msg
+      });
     } finally {
       setSubmitting(false);
     }
